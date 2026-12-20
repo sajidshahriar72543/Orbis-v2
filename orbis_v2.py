@@ -70,9 +70,7 @@ def ensure_session_defaults():
     if "scale_set" not in st.session_state:
         st.session_state.scale_set = False
         st.session_state.scale = {"factor": 1.0, "unit": "pixels"}
-    if "session_dir" not in st.session_state or not os.path.isdir(
-        st.session_state.session_dir
-    ):
+    if "session_dir" not in st.session_state or not os.path.isdir(st.session_state.session_dir):
         st.session_state.session_dir = tempfile.mkdtemp(prefix="orbis_")
     if "upload_manifest" not in st.session_state:
         st.session_state.upload_manifest = []
@@ -108,20 +106,15 @@ def upload_signature(files):
     signature = []
     for uploaded_file in files:
         uploaded_file.seek(0)
-        file_hash = hashlib.blake2b(
-            uploaded_file.getbuffer(), digest_size=16
-        ).hexdigest()
+        file_hash = hashlib.blake2b(uploaded_file.getbuffer(), digest_size=16).hexdigest()
         uploaded_file.seek(0)
-        signature.append(
-            (uploaded_file.name, getattr(uploaded_file, "size", None), file_hash)
-        )
+        signature.append((uploaded_file.name, getattr(uploaded_file, "size", None), file_hash))
     return tuple(signature)
 
 
+
 def current_processing_signature(manifest, settings, scale):
-    manifest_sig = tuple(
-        (item["name"], item["size"], item["path"]) for item in manifest
-    )
+    manifest_sig = tuple((item["name"], item["size"], item["path"]) for item in manifest)
     settings_sig = tuple(sorted(settings.items()))
     scale_sig = (scale["factor"], scale["unit"])
     return manifest_sig, settings_sig, scale_sig
@@ -164,9 +157,7 @@ def prepare_upload_manifest(files):
         gray_means.append(gray_mean)
         del img
         gc.collect()
-        prep_progress.progress(
-            idx / total, text=f"Preparing uploaded images... ({idx}/{total})"
-        )
+        prep_progress.progress(idx / total, text=f"Preparing uploaded images... ({idx}/{total})")
 
     prep_progress.empty()
 
@@ -270,12 +261,8 @@ def process_image(img, settings):
     guide = None
     if dish is not None:
         dish_mask, center, radius = dish
-        interior = cv2.erode(
-            dish_mask,
-            np.ones((3, 3), dtype=np.uint8),
-            borderType=cv2.BORDER_CONSTANT,
-            borderValue=0,
-        )
+        interior = cv2.erode(dish_mask, np.ones((3, 3), dtype=np.uint8),
+                             borderType=cv2.BORDER_CONSTANT, borderValue=0)
         mask_roi = mask[y1 : y1 + ch, x1 : x1 + cw]
         cv2.bitwise_and(mask_roi, dish_mask, dst=mask_roi)
         touches_boundary = bool(np.any((mask_roi != 0) & (interior == 0)))
@@ -315,18 +302,14 @@ def build_results_zip(manifest, settings, scale):
             if not success:
                 raise ValueError(f"Could not encode binary mask for '{item['name']}'.")
             zf.writestr(f"masks/{idx:04d}_mask.png", mask_png.tobytes())
-            mask_rows.append(
-                (archive_name, f"masks/{idx:04d}_mask.png", touches_boundary)
-            )
+            mask_rows.append((archive_name, f"masks/{idx:04d}_mask.png", touches_boundary))
             area = area_px * (scale["factor"] ** 2)
             rows.append((item["name"], area))
             del img, overlay, encoded_bytes, mask, mask_png
             gc.collect()
             progress.progress(idx / total, text=f"Processing images... ({idx}/{total})")
 
-        csv_buf = tempfile.SpooledTemporaryFile(
-            mode="w+", max_size=1_000_000, newline=""
-        )
+        csv_buf = tempfile.SpooledTemporaryFile(mode="w+", max_size=1_000_000, newline="")
         writer = csv.writer(csv_buf)
         writer.writerow(["filename", f"Area ({unit}^2)"])
         writer.writerows(rows)
@@ -334,9 +317,7 @@ def build_results_zip(manifest, settings, scale):
         zf.writestr(f"areas({unit}^2).csv", csv_buf.read())
         csv_buf.close()
 
-        with tempfile.SpooledTemporaryFile(
-            mode="w+", max_size=1_000_000, newline=""
-        ) as mask_csv:
+        with tempfile.SpooledTemporaryFile(mode="w+", max_size=1_000_000, newline="") as mask_csv:
             writer = csv.writer(mask_csv)
             writer.writerow(["overlay_file", "mask_file", "touches_dish_boundary"])
             writer.writerows(mask_rows)
@@ -361,9 +342,7 @@ def main():
     st.image("Orbis Logo.png", width=400)
 
     # Scale calibration
-    scale_img = st.sidebar.file_uploader(
-        "Upload ruler image (optional)", type=["png", "jpg", "jpeg"]
-    )
+    scale_img = st.sidebar.file_uploader("Upload ruler image (optional)", type=["png", "jpg", "jpeg"])
     if scale_img and not st.session_state.scale_set:
         st.sidebar.subheader("Scale Calibration")
         try:
@@ -395,18 +374,14 @@ def main():
 
     zoom = st.sidebar.slider("Zoom factor", 1.0, 5.0, 1.0, 0.1)
     contrast = st.sidebar.slider("Contrast", 1.0, 3.0, 1.0, 0.1)
-    circular_crop_opt = st.sidebar.checkbox(
-        "Restrict analysis to a circular dish region"
-    )
+    circular_crop_opt = st.sidebar.checkbox("Restrict analysis to a circular dish region")
     dish_x = dish_y = 50
     dish_radius = 100
     if circular_crop_opt:
         st.sidebar.caption("Circle settings apply to every image after center zoom.")
         dish_x = st.sidebar.slider("Dish center X (%)", 0, 100, 50)
         dish_y = st.sidebar.slider("Dish center Y (%)", 0, 100, 50)
-        dish_radius = st.sidebar.slider(
-            "Dish diameter (% of shorter image side)", 5, 100, 100
-        )
+        dish_radius = st.sidebar.slider("Dish diameter (% of shorter image side)", 5, 100, 100)
     single = st.sidebar.checkbox("Single colony")
     th_val = st.sidebar.slider("Threshold", 0, 255, 127)
 
@@ -445,11 +420,7 @@ def main():
         "norm": norm,
     }
 
-    imgs = st.file_uploader(
-        "Upload images to analyze",
-        accept_multiple_files=True,
-        type=["png", "jpg", "jpeg"],
-    )
+    imgs = st.file_uploader("Upload images to analyze", accept_multiple_files=True, type=["png", "jpg", "jpeg"])
     if not imgs:
         clear_upload_state()
         return
@@ -464,6 +435,7 @@ def main():
             return
         st.session_state.upload_manifest = manifest
         st.session_state.upload_signature = sig
+        st.session_state.pop("batch_preview_index", None)
         clear_generated_zip()
 
     manifest = st.session_state.upload_manifest
@@ -478,13 +450,21 @@ def main():
         generated_zip = None
 
     st.header("Preview")
-    try:
-        preview_img = load_image_from_path(manifest[0]["path"], manifest[0]["name"])
-        if general["norm"]:
-            preview_img = apply_normalization(preview_img, manifest[0]["norm_alpha"])
-        preview_overlay, _, _, guide, touches_boundary = process_image(
-            preview_img, general
+    preview_index = 0
+    if len(manifest) > 1:
+        preview_index = st.selectbox(
+            "Image to preview",
+            options=range(len(manifest)),
+            format_func=lambda index: f"{index + 1}. {manifest[index]['name']}",
+            key="batch_preview_index",
+            help="Choose an image to preview while adjusting the sliders. The same settings apply to the whole batch.",
         )
+    preview_item = manifest[preview_index]
+    try:
+        preview_img = load_image_from_path(preview_item["path"], preview_item["name"])
+        if general["norm"]:
+            preview_img = apply_normalization(preview_img, preview_item["norm_alpha"])
+        preview_overlay, _, _, guide, touches_boundary = process_image(preview_img, general)
         caption = "Green: colony outline"
         if guide is not None:
             center, radius = guide
@@ -492,9 +472,7 @@ def main():
             caption += " | Orange: dish region"
         st.image(scale_for_preview(preview_overlay), caption=caption)
         if touches_boundary:
-            st.warning(
-                "The selected colony touches the dish region boundary. Check whether the circle clips the colony."
-            )
+            st.warning("The selected colony touches the dish region boundary. Check whether the circle clips the colony.")
     except ValueError as exc:
         st.error(str(exc))
         return
@@ -512,19 +490,11 @@ def main():
             "download_name": download_name,
             "signature": current_sig,
         }
-        if (
-            previous_zip
-            and previous_zip["path"] != zip_path
-            and os.path.exists(previous_zip["path"])
-        ):
+        if previous_zip and previous_zip["path"] != zip_path and os.path.exists(previous_zip["path"]):
             os.remove(previous_zip["path"])
         generated_zip = st.session_state.generated_zip
 
-    if (
-        generated_zip
-        and generated_zip["signature"] == current_sig
-        and os.path.exists(generated_zip["path"])
-    ):
+    if generated_zip and generated_zip["signature"] == current_sig and os.path.exists(generated_zip["path"]):
         with open(generated_zip["path"], "rb") as fh:
             st.download_button(
                 "Download Results",
