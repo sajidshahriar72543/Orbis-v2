@@ -70,7 +70,9 @@ def ensure_session_defaults():
     if "scale_set" not in st.session_state:
         st.session_state.scale_set = False
         st.session_state.scale = {"factor": 1.0, "unit": "pixels"}
-    if "session_dir" not in st.session_state or not os.path.isdir(st.session_state.session_dir):
+    if "session_dir" not in st.session_state or not os.path.isdir(
+        st.session_state.session_dir
+    ):
         st.session_state.session_dir = tempfile.mkdtemp(prefix="orbis_")
     if "upload_manifest" not in st.session_state:
         st.session_state.upload_manifest = []
@@ -106,15 +108,20 @@ def upload_signature(files):
     signature = []
     for uploaded_file in files:
         uploaded_file.seek(0)
-        file_hash = hashlib.blake2b(uploaded_file.getbuffer(), digest_size=16).hexdigest()
+        file_hash = hashlib.blake2b(
+            uploaded_file.getbuffer(), digest_size=16
+        ).hexdigest()
         uploaded_file.seek(0)
-        signature.append((uploaded_file.name, getattr(uploaded_file, "size", None), file_hash))
+        signature.append(
+            (uploaded_file.name, getattr(uploaded_file, "size", None), file_hash)
+        )
     return tuple(signature)
 
 
-
 def current_processing_signature(manifest, settings, scale):
-    manifest_sig = tuple((item["name"], item["size"], item["path"]) for item in manifest)
+    manifest_sig = tuple(
+        (item["name"], item["size"], item["path"]) for item in manifest
+    )
     settings_sig = tuple(sorted(settings.items()))
     scale_sig = (scale["factor"], scale["unit"])
     return manifest_sig, settings_sig, scale_sig
@@ -157,7 +164,9 @@ def prepare_upload_manifest(files):
         gray_means.append(gray_mean)
         del img
         gc.collect()
-        prep_progress.progress(idx / total, text=f"Preparing uploaded images... ({idx}/{total})")
+        prep_progress.progress(
+            idx / total, text=f"Preparing uploaded images... ({idx}/{total})"
+        )
 
     prep_progress.empty()
 
@@ -167,15 +176,17 @@ def prepare_upload_manifest(files):
     return manifest
 
 
-# Circular crop
-def circular_crop(img):
-    """Crop image to a central circle."""
-    h, w = img.shape[:2]
-    center = (w // 2, h // 2)
-    radius = min(center)
-    mask = np.zeros((h, w), dtype=np.uint8)
-    cv2.circle(mask, center, radius, 255, -1)
-    return cv2.bitwise_and(img, img, mask=mask)
+def dish_region(shape, settings):
+    """Build a circular region in the center-zoomed image."""
+    height, width = shape[:2]
+    center = (
+        round((width - 1) * settings.get("dish_x", 50) / 100),
+        round((height - 1) * settings.get("dish_y", 50) / 100),
+    )
+    radius = max(1, round(min(height, width) * settings.get("dish_radius", 100) / 200))
+    mask = np.zeros((height, width), dtype=np.uint8)
+    cv2.circle(mask, center, radius, 255, cv2.FILLED)
+    return mask, center, radius
 
 
 # Optional background subtraction via morphological opening
@@ -221,8 +232,7 @@ def process_image(img, settings):
 
     if settings["contrast"] != 1.0:
         cropped = cv2.convertScaleAbs(cropped, alpha=settings["contrast"], beta=0)
-    if settings["circular_crop"]:
-        cropped = circular_crop(cropped)
+    dish = dish_region(cropped.shape, settings) if settings["circular_crop"] else None
     proc = (
         subtract_background_auto(cropped, settings["bg_ks"])
         if settings["bg_sub"]
@@ -233,6 +243,8 @@ def process_image(img, settings):
     proc = threshold_image(proc, settings["th_val"], settings["invert"])
     if settings["hole_fill"] > 0:
         proc = close_holes(proc, settings["hole_fill"])
+    if dish is not None:
+        proc = cv2.bitwise_and(proc, dish[0])
     contours, _ = cv2.findContours(proc, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if settings["single"] and contours:
         cx, cy = cw // 2, ch // 2
@@ -252,7 +264,23 @@ def process_image(img, settings):
     roi = overlay[y1 : y1 + ch, x1 : x1 + cw]
     cv2.drawContours(roi, contours, -1, (0, 255, 0), 2)
     overlay[y1 : y1 + ch, x1 : x1 + cw] = roi
-    return overlay, area_px
+    mask = np.zeros((h, w), dtype=np.uint8)
+    cv2.drawContours(mask[y1 : y1 + ch, x1 : x1 + cw], contours, -1, 255, cv2.FILLED)
+    touches_boundary = False
+    guide = None
+    if dish is not None:
+        dish_mask, center, radius = dish
+        interior = cv2.erode(
+            dish_mask,
+            np.ones((3, 3), dtype=np.uint8),
+            borderType=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        )
+        mask_roi = mask[y1 : y1 + ch, x1 : x1 + cw]
+        cv2.bitwise_and(mask_roi, dish_mask, dst=mask_roi)
+        touches_boundary = bool(np.any((mask_roi != 0) & (interior == 0)))
+        guide = ((x1 + center[0], y1 + center[1]), radius)
+    return overlay, area_px, mask, guide, touches_boundary
 
 
 def build_results_zip(manifest, settings, scale):
@@ -261,6 +289,7 @@ def build_results_zip(manifest, settings, scale):
     unit = scale["unit"]
     used_names = set()
     rows = []
+    mask_rows = []
     progress = st.progress(0, text="Processing images...")
 
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -269,7 +298,7 @@ def build_results_zip(manifest, settings, scale):
             img = load_image_from_path(item["path"], item["name"])
             if settings["norm"]:
                 img = apply_normalization(img, item["norm_alpha"])
-            overlay, area_px = process_image(img, settings)
+            overlay, area_px, mask, _, touches_boundary = process_image(img, settings)
             encoded_bytes, ext = encode_image_bytes(overlay, item["name"])
 
             archive_name = item["name"]
@@ -282,19 +311,37 @@ def build_results_zip(manifest, settings, scale):
             used_names.add(archive_name)
 
             zf.writestr(archive_name, encoded_bytes)
+            success, mask_png = cv2.imencode(".png", mask)
+            if not success:
+                raise ValueError(f"Could not encode binary mask for '{item['name']}'.")
+            zf.writestr(f"masks/{idx:04d}_mask.png", mask_png.tobytes())
+            mask_rows.append(
+                (archive_name, f"masks/{idx:04d}_mask.png", touches_boundary)
+            )
             area = area_px * (scale["factor"] ** 2)
             rows.append((item["name"], area))
-            del img, overlay, encoded_bytes
+            del img, overlay, encoded_bytes, mask, mask_png
             gc.collect()
             progress.progress(idx / total, text=f"Processing images... ({idx}/{total})")
 
-        csv_buf = tempfile.SpooledTemporaryFile(mode="w+", max_size=1_000_000, newline="")
+        csv_buf = tempfile.SpooledTemporaryFile(
+            mode="w+", max_size=1_000_000, newline=""
+        )
         writer = csv.writer(csv_buf)
         writer.writerow(["filename", f"Area ({unit}^2)"])
         writer.writerows(rows)
         csv_buf.seek(0)
         zf.writestr(f"areas({unit}^2).csv", csv_buf.read())
         csv_buf.close()
+
+        with tempfile.SpooledTemporaryFile(
+            mode="w+", max_size=1_000_000, newline=""
+        ) as mask_csv:
+            writer = csv.writer(mask_csv)
+            writer.writerow(["overlay_file", "mask_file", "touches_dish_boundary"])
+            writer.writerows(mask_rows)
+            mask_csv.seek(0)
+            zf.writestr("mask_index.csv", mask_csv.read())
 
         log = f"Date:{datetime.now()}\nScale:{scale}\nSettings:{settings}\n"
         zf.writestr("log.txt", log)
@@ -314,7 +361,9 @@ def main():
     st.image("Orbis Logo.png", width=400)
 
     # Scale calibration
-    scale_img = st.sidebar.file_uploader("Upload ruler image (optional)", type=["png", "jpg", "jpeg"])
+    scale_img = st.sidebar.file_uploader(
+        "Upload ruler image (optional)", type=["png", "jpg", "jpeg"]
+    )
     if scale_img and not st.session_state.scale_set:
         st.sidebar.subheader("Scale Calibration")
         try:
@@ -346,7 +395,18 @@ def main():
 
     zoom = st.sidebar.slider("Zoom factor", 1.0, 5.0, 1.0, 0.1)
     contrast = st.sidebar.slider("Contrast", 1.0, 3.0, 1.0, 0.1)
-    circular_crop_opt = st.sidebar.checkbox("Circular crop")
+    circular_crop_opt = st.sidebar.checkbox(
+        "Restrict analysis to a circular dish region"
+    )
+    dish_x = dish_y = 50
+    dish_radius = 100
+    if circular_crop_opt:
+        st.sidebar.caption("Circle settings apply to every image after center zoom.")
+        dish_x = st.sidebar.slider("Dish center X (%)", 0, 100, 50)
+        dish_y = st.sidebar.slider("Dish center Y (%)", 0, 100, 50)
+        dish_radius = st.sidebar.slider(
+            "Dish diameter (% of shorter image side)", 5, 100, 100
+        )
     single = st.sidebar.checkbox("Single colony")
     th_val = st.sidebar.slider("Threshold", 0, 255, 127)
 
@@ -372,6 +432,9 @@ def main():
         "zoom": zoom,
         "contrast": contrast,
         "circular_crop": circular_crop_opt,
+        "dish_x": dish_x,
+        "dish_y": dish_y,
+        "dish_radius": dish_radius,
         "bg_sub": bg_sub,
         "bg_ks": bg_ks,
         "th_val": th_val,
@@ -382,7 +445,11 @@ def main():
         "norm": norm,
     }
 
-    imgs = st.file_uploader("Upload images to analyze", accept_multiple_files=True, type=["png", "jpg", "jpeg"])
+    imgs = st.file_uploader(
+        "Upload images to analyze",
+        accept_multiple_files=True,
+        type=["png", "jpg", "jpeg"],
+    )
     if not imgs:
         clear_upload_state()
         return
@@ -415,8 +482,19 @@ def main():
         preview_img = load_image_from_path(manifest[0]["path"], manifest[0]["name"])
         if general["norm"]:
             preview_img = apply_normalization(preview_img, manifest[0]["norm_alpha"])
-        preview_overlay, _ = process_image(preview_img, general)
-        st.image(scale_for_preview(preview_overlay), caption="Preview + Outline")
+        preview_overlay, _, _, guide, touches_boundary = process_image(
+            preview_img, general
+        )
+        caption = "Green: colony outline"
+        if guide is not None:
+            center, radius = guide
+            cv2.circle(preview_overlay, center, radius, (255, 180, 0), 2)
+            caption += " | Orange: dish region"
+        st.image(scale_for_preview(preview_overlay), caption=caption)
+        if touches_boundary:
+            st.warning(
+                "The selected colony touches the dish region boundary. Check whether the circle clips the colony."
+            )
     except ValueError as exc:
         st.error(str(exc))
         return
@@ -434,11 +512,19 @@ def main():
             "download_name": download_name,
             "signature": current_sig,
         }
-        if previous_zip and previous_zip["path"] != zip_path and os.path.exists(previous_zip["path"]):
+        if (
+            previous_zip
+            and previous_zip["path"] != zip_path
+            and os.path.exists(previous_zip["path"])
+        ):
             os.remove(previous_zip["path"])
         generated_zip = st.session_state.generated_zip
 
-    if generated_zip and generated_zip["signature"] == current_sig and os.path.exists(generated_zip["path"]):
+    if (
+        generated_zip
+        and generated_zip["signature"] == current_sig
+        and os.path.exists(generated_zip["path"])
+    ):
         with open(generated_zip["path"], "rb") as fh:
             st.download_button(
                 "Download Results",
