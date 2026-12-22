@@ -70,7 +70,9 @@ def ensure_session_defaults():
     if "scale_set" not in st.session_state:
         st.session_state.scale_set = False
         st.session_state.scale = {"factor": 1.0, "unit": "pixels"}
-    if "session_dir" not in st.session_state or not os.path.isdir(st.session_state.session_dir):
+    if "session_dir" not in st.session_state or not os.path.isdir(
+        st.session_state.session_dir
+    ):
         st.session_state.session_dir = tempfile.mkdtemp(prefix="orbis_")
     if "upload_manifest" not in st.session_state:
         st.session_state.upload_manifest = []
@@ -96,6 +98,7 @@ def clear_upload_state(remove_session_dir=False):
             shutil.rmtree(uploads_dir)
     st.session_state.upload_manifest = []
     st.session_state.upload_signature = None
+    st.session_state.pop("image_detection_overrides", None)
     if remove_session_dir:
         if session_dir and os.path.isdir(session_dir):
             shutil.rmtree(session_dir, ignore_errors=True)
@@ -106,18 +109,27 @@ def upload_signature(files):
     signature = []
     for uploaded_file in files:
         uploaded_file.seek(0)
-        file_hash = hashlib.blake2b(uploaded_file.getbuffer(), digest_size=16).hexdigest()
+        file_hash = hashlib.blake2b(
+            uploaded_file.getbuffer(), digest_size=16
+        ).hexdigest()
         uploaded_file.seek(0)
-        signature.append((uploaded_file.name, getattr(uploaded_file, "size", None), file_hash))
+        signature.append(
+            (uploaded_file.name, getattr(uploaded_file, "size", None), file_hash)
+        )
     return tuple(signature)
 
 
-
-def current_processing_signature(manifest, settings, scale):
-    manifest_sig = tuple((item["name"], item["size"], item["path"]) for item in manifest)
+def current_processing_signature(manifest, settings, scale, image_overrides=None):
+    manifest_sig = tuple(
+        (item["name"], item["size"], item["path"]) for item in manifest
+    )
     settings_sig = tuple(sorted(settings.items()))
     scale_sig = (scale["factor"], scale["unit"])
-    return manifest_sig, settings_sig, scale_sig
+    overrides_sig = tuple(
+        (path, tuple(sorted(values.items())))
+        for path, values in sorted((image_overrides or {}).items())
+    )
+    return manifest_sig, settings_sig, scale_sig, overrides_sig
 
 
 def prepare_upload_manifest(files):
@@ -157,7 +169,9 @@ def prepare_upload_manifest(files):
         gray_means.append(gray_mean)
         del img
         gc.collect()
-        prep_progress.progress(idx / total, text=f"Preparing uploaded images... ({idx}/{total})")
+        prep_progress.progress(
+            idx / total, text=f"Preparing uploaded images... ({idx}/{total})"
+        )
 
     prep_progress.empty()
 
@@ -261,8 +275,12 @@ def process_image(img, settings):
     guide = None
     if dish is not None:
         dish_mask, center, radius = dish
-        interior = cv2.erode(dish_mask, np.ones((3, 3), dtype=np.uint8),
-                             borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        interior = cv2.erode(
+            dish_mask,
+            np.ones((3, 3), dtype=np.uint8),
+            borderType=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        )
         mask_roi = mask[y1 : y1 + ch, x1 : x1 + cw]
         cv2.bitwise_and(mask_roi, dish_mask, dst=mask_roi)
         touches_boundary = bool(np.any((mask_roi != 0) & (interior == 0)))
@@ -270,22 +288,28 @@ def process_image(img, settings):
     return overlay, area_px, mask, guide, touches_boundary
 
 
-def build_results_zip(manifest, settings, scale):
+def build_results_zip(manifest, settings, scale, image_overrides=None):
+    image_overrides = image_overrides or {}
     ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     zip_path = os.path.join(st.session_state.session_dir, f"OrbisResults_{ts}.zip")
     unit = scale["unit"]
     used_names = set()
     rows = []
     mask_rows = []
+    override_log = []
     progress = st.progress(0, text="Processing images...")
 
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         total = len(manifest)
         for idx, item in enumerate(manifest, start=1):
             img = load_image_from_path(item["path"], item["name"])
-            if settings["norm"]:
+            overrides = image_overrides.get(item["path"], {})
+            image_settings = {**settings, **overrides}
+            if image_settings["norm"]:
                 img = apply_normalization(img, item["norm_alpha"])
-            overlay, area_px, mask, _, touches_boundary = process_image(img, settings)
+            overlay, area_px, mask, _, touches_boundary = process_image(
+                img, image_settings
+            )
             encoded_bytes, ext = encode_image_bytes(overlay, item["name"])
 
             archive_name = item["name"]
@@ -296,20 +320,26 @@ def build_results_zip(manifest, settings, scale):
                     suffix += 1
                 archive_name = f"{stem}__{suffix}{ext}"
             used_names.add(archive_name)
+            if overrides:
+                override_log.append(f"{archive_name}: {overrides}\n")
 
             zf.writestr(archive_name, encoded_bytes)
             success, mask_png = cv2.imencode(".png", mask)
             if not success:
                 raise ValueError(f"Could not encode binary mask for '{item['name']}'.")
             zf.writestr(f"masks/{idx:04d}_mask.png", mask_png.tobytes())
-            mask_rows.append((archive_name, f"masks/{idx:04d}_mask.png", touches_boundary))
+            mask_rows.append(
+                (archive_name, f"masks/{idx:04d}_mask.png", touches_boundary)
+            )
             area = area_px * (scale["factor"] ** 2)
             rows.append((item["name"], area))
             del img, overlay, encoded_bytes, mask, mask_png
             gc.collect()
             progress.progress(idx / total, text=f"Processing images... ({idx}/{total})")
 
-        csv_buf = tempfile.SpooledTemporaryFile(mode="w+", max_size=1_000_000, newline="")
+        csv_buf = tempfile.SpooledTemporaryFile(
+            mode="w+", max_size=1_000_000, newline=""
+        )
         writer = csv.writer(csv_buf)
         writer.writerow(["filename", f"Area ({unit}^2)"])
         writer.writerows(rows)
@@ -317,7 +347,9 @@ def build_results_zip(manifest, settings, scale):
         zf.writestr(f"areas({unit}^2).csv", csv_buf.read())
         csv_buf.close()
 
-        with tempfile.SpooledTemporaryFile(mode="w+", max_size=1_000_000, newline="") as mask_csv:
+        with tempfile.SpooledTemporaryFile(
+            mode="w+", max_size=1_000_000, newline=""
+        ) as mask_csv:
             writer = csv.writer(mask_csv)
             writer.writerow(["overlay_file", "mask_file", "touches_dish_boundary"])
             writer.writerows(mask_rows)
@@ -325,10 +357,54 @@ def build_results_zip(manifest, settings, scale):
             zf.writestr("mask_index.csv", mask_csv.read())
 
         log = f"Date:{datetime.now()}\nScale:{scale}\nSettings:{settings}\n"
-        zf.writestr("log.txt", log)
+        zf.writestr("log.txt", log + "".join(override_log))
 
     progress.empty()
     return zip_path, os.path.basename(zip_path)
+
+
+def edit_image_detection_settings(image_path, defaults, image_overrides):
+    saved = image_overrides.get(image_path)
+    values = {**defaults, **(saved or {})}
+    with st.expander("Settings for this image"):
+        enabled = st.checkbox(
+            "Use custom settings for this image",
+            value=saved is not None,
+            key=f"{image_path}:custom",
+        )
+        if not enabled:
+            image_overrides.pop(image_path, None)
+            return
+
+        custom = {
+            "circular_crop": st.checkbox(
+                "Restrict analysis to a circular dish region",
+                value=values["circular_crop"],
+                key=f"{image_path}:circle",
+            ),
+            "single": st.checkbox(
+                "Single colony", value=values["single"], key=f"{image_path}:single"
+            ),
+        }
+        controls = (
+            ("dish_x", "Dish center X (%)", 0, 100, 1),
+            ("dish_y", "Dish center Y (%)", 0, 100, 1),
+            ("dish_radius", "Dish diameter (% of shorter image side)", 5, 100, 1),
+            ("th_val", "Threshold", 0, 255, 1),
+            ("zoom", "Zoom factor", 1.0, 5.0, 0.1),
+            ("contrast", "Contrast", 1.0, 3.0, 0.1),
+        )
+        for name, label, minimum, maximum, step in controls:
+            custom[name] = st.slider(
+                label,
+                minimum,
+                maximum,
+                values[name],
+                step,
+                key=f"{image_path}:{name}",
+                disabled=name.startswith("dish_") and not custom["circular_crop"],
+            )
+        image_overrides[image_path] = custom
 
 
 # --- Streamlit App ---
@@ -342,7 +418,9 @@ def main():
     st.image("Orbis Logo.png", width=400)
 
     # Scale calibration
-    scale_img = st.sidebar.file_uploader("Upload ruler image (optional)", type=["png", "jpg", "jpeg"])
+    scale_img = st.sidebar.file_uploader(
+        "Upload ruler image (optional)", type=["png", "jpg", "jpeg"]
+    )
     if scale_img and not st.session_state.scale_set:
         st.sidebar.subheader("Scale Calibration")
         try:
@@ -374,14 +452,18 @@ def main():
 
     zoom = st.sidebar.slider("Zoom factor", 1.0, 5.0, 1.0, 0.1)
     contrast = st.sidebar.slider("Contrast", 1.0, 3.0, 1.0, 0.1)
-    circular_crop_opt = st.sidebar.checkbox("Restrict analysis to a circular dish region")
+    circular_crop_opt = st.sidebar.checkbox(
+        "Restrict analysis to a circular dish region"
+    )
     dish_x = dish_y = 50
     dish_radius = 100
     if circular_crop_opt:
         st.sidebar.caption("Circle settings apply to every image after center zoom.")
         dish_x = st.sidebar.slider("Dish center X (%)", 0, 100, 50)
         dish_y = st.sidebar.slider("Dish center Y (%)", 0, 100, 50)
-        dish_radius = st.sidebar.slider("Dish diameter (% of shorter image side)", 5, 100, 100)
+        dish_radius = st.sidebar.slider(
+            "Dish diameter (% of shorter image side)", 5, 100, 100
+        )
     single = st.sidebar.checkbox("Single colony")
     th_val = st.sidebar.slider("Threshold", 0, 255, 127)
 
@@ -420,7 +502,11 @@ def main():
         "norm": norm,
     }
 
-    imgs = st.file_uploader("Upload images to analyze", accept_multiple_files=True, type=["png", "jpg", "jpeg"])
+    imgs = st.file_uploader(
+        "Upload images to analyze",
+        accept_multiple_files=True,
+        type=["png", "jpg", "jpeg"],
+    )
     if not imgs:
         clear_upload_state()
         return
@@ -436,6 +522,7 @@ def main():
         st.session_state.upload_manifest = manifest
         st.session_state.upload_signature = sig
         st.session_state.pop("batch_preview_index", None)
+        st.session_state.image_detection_overrides = {}
         clear_generated_zip()
 
     manifest = st.session_state.upload_manifest
@@ -443,12 +530,7 @@ def main():
         st.warning("No valid images are currently loaded.")
         return
 
-    current_sig = current_processing_signature(manifest, general, scale)
-    generated_zip = st.session_state.generated_zip
-    if generated_zip and generated_zip["signature"] != current_sig:
-        clear_generated_zip()
-        generated_zip = None
-
+    image_overrides = st.session_state.setdefault("image_detection_overrides", {})
     st.header("Preview")
     preview_index = 0
     if len(manifest) > 1:
@@ -457,14 +539,29 @@ def main():
             options=range(len(manifest)),
             format_func=lambda index: f"{index + 1}. {manifest[index]['name']}",
             key="batch_preview_index",
-            help="Choose an image to preview while adjusting the sliders. The same settings apply to the whole batch.",
+            help="Choose an image to preview and customize its detection settings.",
         )
     preview_item = manifest[preview_index]
+    preview_path = preview_item["path"]
+    if len(manifest) > 1:
+        edit_image_detection_settings(preview_path, general, image_overrides)
+    preview_settings = {**general, **image_overrides.get(preview_path, {})}
+
+    current_sig = current_processing_signature(
+        manifest, general, scale, image_overrides
+    )
+    generated_zip = st.session_state.generated_zip
+    if generated_zip and generated_zip["signature"] != current_sig:
+        clear_generated_zip()
+        generated_zip = None
+
     try:
         preview_img = load_image_from_path(preview_item["path"], preview_item["name"])
-        if general["norm"]:
+        if preview_settings["norm"]:
             preview_img = apply_normalization(preview_img, preview_item["norm_alpha"])
-        preview_overlay, _, _, guide, touches_boundary = process_image(preview_img, general)
+        preview_overlay, _, _, guide, touches_boundary = process_image(
+            preview_img, preview_settings
+        )
         caption = "Green: colony outline"
         if guide is not None:
             center, radius = guide
@@ -472,14 +569,18 @@ def main():
             caption += " | Orange: dish region"
         st.image(scale_for_preview(preview_overlay), caption=caption)
         if touches_boundary:
-            st.warning("The selected colony touches the dish region boundary. Check whether the circle clips the colony.")
+            st.warning(
+                "The selected colony touches the dish region boundary. Check whether the circle clips the colony."
+            )
     except ValueError as exc:
         st.error(str(exc))
         return
 
     if st.button("Process and Download Results"):
         try:
-            zip_path, download_name = build_results_zip(manifest, general, scale)
+            zip_path, download_name = build_results_zip(
+                manifest, general, scale, image_overrides
+            )
         except ValueError as exc:
             clear_generated_zip()
             st.error(str(exc))
@@ -490,11 +591,19 @@ def main():
             "download_name": download_name,
             "signature": current_sig,
         }
-        if previous_zip and previous_zip["path"] != zip_path and os.path.exists(previous_zip["path"]):
+        if (
+            previous_zip
+            and previous_zip["path"] != zip_path
+            and os.path.exists(previous_zip["path"])
+        ):
             os.remove(previous_zip["path"])
         generated_zip = st.session_state.generated_zip
 
-    if generated_zip and generated_zip["signature"] == current_sig and os.path.exists(generated_zip["path"]):
+    if (
+        generated_zip
+        and generated_zip["signature"] == current_sig
+        and os.path.exists(generated_zip["path"])
+    ):
         with open(generated_zip["path"], "rb") as fh:
             st.download_button(
                 "Download Results",
