@@ -1,71 +1,55 @@
-<p align="center">
-  <img src="https://user-images.githubusercontent.com/62797431/229082913-834277f7-fd01-448f-b3e2-8d1d750e48d6.png" width="544" height="184">
-</p>
+# Orbis V2
 
-# Orbis v2 
-## Automated Colony Area Measurement from Petri Dish Images
+Orbis V2 segments mycelium colonies in Petri dish photos using OpenCV. Use the Streamlit app to tune detection settings visually, or call the local FastAPI endpoint from the command line to process one or more images with the same detection pipeline.
 
-Orbis v2 is an open-source tool for automated measurement of microbial colony area from images of agar plates.
-It is optimized for filamentous fungi, including colonies with irregular morphologies, variable colors, and heterogeneous backgrounds.
+## What's changed
 
-Orbis v2 is the second generation of the Orbis tool and is fully rewritten in Python with a Streamlit-based web interface for maximum accessibility.
+| Feature | Original implementation | Updated implementation |
+| --- | --- | --- |
+| Circular dish crop | Fixed, centered circle | Adjust the center and diameter. The preview shows the crop boundary and warns if the detected colony touches it. |
+| Batch preview | Previewed the first uploaded image | Select any image in the batch to preview while tuning shared settings. |
+| Segmentation export | Colony overlays and area measurements | Also exports full-resolution binary PNG masks and a `mask_index.csv` linking masks to overlays and recording boundary contact. |
+| Command-line access | Streamlit interface | The local `POST /segment` endpoint accepts one image or a batch and returns overlays, masks, and area measurements in a ZIP. |
 
-**🌐 Live app: https://orbis-v2.streamlit.app/**
+Python bytecode and cache directories are ignored by Git.
 
-### Key Features
-- Automated colony segmentation and contour detection
-- Supports irregular, non-circular colonies
-- Real-time parameter preview
-- Batch image processing
-- Pixel-to-length calibration (in units such as cm, mm, inches, etc.)
-- Optional image masking, brightness normalization, and additional processing
-- Fully open-source (GPL-3.0)
+## Set up on Windows
 
-### Typical Use Case
-1. Photograph Petri dishes from above using a smartphone or camera
-2. Upload one or multiple images to Orbis v2
-3. (Optional) Calibrate scale using a ruler in the image
-4. Adjust threshold and preprocessing settings
-5. Download:
-   - Annotated images with colony outlines
-   - CSV file with colony areas
-   - Processing log
+Run these commands from the project folder. The first command assumes you already have a Conda environment named `orbis`.
 
-### Method Summary
+```cmd
+conda activate orbis
+python -m pip install streamlit streamlit-cropper opencv-python-headless numpy pillow fastapi uvicorn python-multipart
+```
 
-Orbis v2 uses a transparent classical image-processing pipeline: 
-1. Optional preprocessing (contrast, masking, denoising)
-2. Global thresholding
-3. Binary mask generation
-4. Contour detection
-5. Area calculation (pixels or real units)
+## Run the Streamlit app
 
-All steps update in real time, allowing intuitive adjustment without software expertise. 
+```cmd
+python -m streamlit run orbis_v2.py
+```
 
-Orbis v2 was benchmarked against validated Orbis v1 measurements, as well as manual measurements. 
-It is also significantly faster (76% faster analysis) than Orbis v1, and the difference is even larger compared to manual measurements.
-This program was designed with accessibility in mind, to make it convenient to use across laboratories and teaching environments.
-It is deliberately lightweight and explainable, making it suitable for education, routine lab work, and standardized workflows.
+1. Open [http://localhost:8501](http://localhost:8501) and upload one or more PNG or JPEG images.
+2. For a batch, use **Image to preview** to choose an image. Adjust the threshold and dish crop, then check a few other images with the same settings.
+3. Click **Process and Download Results**, then **Download Results**. Orbis applies the current settings to the whole batch.
 
-### Citation and Additional Information
-If you use Orbis v2 in your work, please cite our paper: 
+The ZIP includes annotated images, an area CSV, binary masks in `masks/`, and `mask_index.csv`. Each mask has the original image dimensions, with white pixels for the detected colony and black pixels for the background.
 
-Mota, A., Schiele, A., Santos de Sousa, I., & Cortesão, M. (2026). Open-source digital tools for filamentous fungi analysis. Journal of Microbiological Methods, 107465. https://doi.org/10.1016/j.mimet.2026.107465 
+## Run the local API
 
-### Teaching Implementation Example (FCUP, 2024/2025)
-Orbis v2 was implemented as a practical image-analysis tool in a Master’s Degree course in Astrobiology at the Faculty of Sciences of the University of Porto (FCUP), during the 2nd semester of the 2024/2025 academic year.
+```cmd
+python -m uvicorn orbis_api:app --host 127.0.0.1 --port 8000
+```
 
-The tool was used in a laboratory session focused on assessing whether simulated microgravity conditions affected the colony growth of a novel environmental fungal isolate. Students performed the following workflow:
-1. Each student inoculated and incubated Petri dishes under defined experimental conditions.
-2. Top-down photographs of each plate were taken using standard smartphone cameras.
-3. All images were uploaded to a shared class folder.
-4. Students used Orbis v2 live during the session to:
-  - Upload images,
-  - Calibrate scale,
-  - Apply thresholding and preprocessing as needed,
-  - Extract colony area measurements.
-5. Colony area data were exported in CSV format for downstream analysis and comparison between experimental conditions.
+Keep the server running. In a second terminal, run this from the folder containing your images. Replace the example filenames with your own.
 
-The implementation aimed to introduce students to quantitative fungal colony analysis, as well as demonstrate principles of digital image segmentation and thresholding, by providing hands-on experience with reproducible and open-source analytical tools.
+```cmd
+curl.exe --fail --show-error -F "files=@plate1.jpg" -F "files=@plate2.jpg" "http://127.0.0.1:8000/segment?threshold=130&circular_crop=true&dish_diameter=75" -o orbis-results.zip
+```
 
-Orbis v2 enabled real-time data analysis in a classroom environment without requiring specialized hardware or prior experience with image-analysis software.
+Use one `-F` argument for a single image. The values in the URL are examples. See the [API docs](http://127.0.0.1:8000/docs) for all settings and defaults.
+
+The API ZIP contains PNG overlays in `overlays/`, binary PNG masks in `masks/`, and `results.csv`. The CSV links each source image to its outputs and records contour area in square pixels and whether the detection touched the dish crop boundary.
+
+## Detection notes
+
+Orbis uses threshold-based segmentation. Lighting, reflections, and faint colony edges can affect the result. Review the overlays and masks before using the area measurements. If you have labeled images, you can compare the exported masks with the reference masks.
