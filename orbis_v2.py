@@ -72,9 +72,7 @@ def ensure_session_defaults():
     if "scale_set" not in st.session_state:
         st.session_state.scale_set = False
         st.session_state.scale = {"factor": 1.0, "unit": "pixels"}
-    if "session_dir" not in st.session_state or not os.path.isdir(
-        st.session_state.session_dir
-    ):
+    if "session_dir" not in st.session_state or not os.path.isdir(st.session_state.session_dir):
         st.session_state.session_dir = tempfile.mkdtemp(prefix="orbis_")
     if "upload_manifest" not in st.session_state:
         st.session_state.upload_manifest = []
@@ -111,20 +109,15 @@ def upload_signature(files):
     signature = []
     for uploaded_file in files:
         uploaded_file.seek(0)
-        file_hash = hashlib.blake2b(
-            uploaded_file.getbuffer(), digest_size=16
-        ).hexdigest()
+        file_hash = hashlib.blake2b(uploaded_file.getbuffer(), digest_size=16).hexdigest()
         uploaded_file.seek(0)
-        signature.append(
-            (uploaded_file.name, getattr(uploaded_file, "size", None), file_hash)
-        )
+        signature.append((uploaded_file.name, getattr(uploaded_file, "size", None), file_hash))
     return tuple(signature)
 
 
+
 def current_processing_signature(manifest, settings, scale, image_overrides=None):
-    manifest_sig = tuple(
-        (item["name"], item["size"], item["path"]) for item in manifest
-    )
+    manifest_sig = tuple((item["name"], item["size"], item["path"]) for item in manifest)
     settings_sig = tuple(sorted(settings.items()))
     scale_sig = (scale["factor"], scale["unit"])
     overrides_sig = tuple(
@@ -171,9 +164,7 @@ def prepare_upload_manifest(files):
         gray_means.append(gray_mean)
         del img
         gc.collect()
-        prep_progress.progress(
-            idx / total, text=f"Preparing uploaded images... ({idx}/{total})"
-        )
+        prep_progress.progress(idx / total, text=f"Preparing uploaded images... ({idx}/{total})")
 
     prep_progress.empty()
 
@@ -277,12 +268,8 @@ def process_image(img, settings):
     guide = None
     if dish is not None:
         dish_mask, center, radius = dish
-        interior = cv2.erode(
-            dish_mask,
-            np.ones((3, 3), dtype=np.uint8),
-            borderType=cv2.BORDER_CONSTANT,
-            borderValue=0,
-        )
+        interior = cv2.erode(dish_mask, np.ones((3, 3), dtype=np.uint8),
+                             borderType=cv2.BORDER_CONSTANT, borderValue=0)
         mask_roi = mask[y1 : y1 + ch, x1 : x1 + cw]
         cv2.bitwise_and(mask_roi, dish_mask, dst=mask_roi)
         touches_boundary = bool(np.any((mask_roi != 0) & (interior == 0)))
@@ -293,17 +280,13 @@ def process_image(img, settings):
 def growth_ratio_rows(area_rows):
     samples = {}
     for filename, area in area_rows:
-        match = re.fullmatch(
-            r"s([0-9]+)-([0-9]+)", os.path.splitext(filename)[0], re.IGNORECASE
-        )
+        match = re.fullmatch(r"s([0-9]+)-([0-9]+)", os.path.splitext(filename)[0], re.IGNORECASE)
         if match:
             sample, timepoint = map(int, match.groups())
             samples.setdefault(sample, []).append((timepoint, filename, area))
 
     for sample, entries in sorted(samples.items()):
-        baseline = next(
-            (area for timepoint, _, area in entries if timepoint == 1), None
-        )
+        baseline = next((area for timepoint, _, area in entries if timepoint == 1), None)
         issue = ""
         if len({timepoint for timepoint, _, _ in entries}) != len(entries):
             issue = "Duplicate timepoint"
@@ -317,9 +300,7 @@ def growth_ratio_rows(area_rows):
                 yield f"S{sample}", timepoint, filename, area, "", "", issue
             else:
                 ratio = area / baseline
-                yield f"S{sample}", timepoint, filename, area, ratio, (
-                    ratio - 1
-                ) * 100, ""
+                yield f"S{sample}", timepoint, filename, area, ratio, (ratio - 1) * 100, ""
 
 
 def build_results_zip(manifest, settings, scale, image_overrides=None):
@@ -341,9 +322,7 @@ def build_results_zip(manifest, settings, scale, image_overrides=None):
             image_settings = {**settings, **overrides}
             if image_settings["norm"]:
                 img = apply_normalization(img, item["norm_alpha"])
-            overlay, area_px, mask, _, touches_boundary = process_image(
-                img, image_settings
-            )
+            overlay, area_px, mask, _, touches_boundary = process_image(img, image_settings)
             encoded_bytes, ext = encode_image_bytes(overlay, item["name"])
 
             archive_name = item["name"]
@@ -362,18 +341,14 @@ def build_results_zip(manifest, settings, scale, image_overrides=None):
             if not success:
                 raise ValueError(f"Could not encode binary mask for '{item['name']}'.")
             zf.writestr(f"masks/{idx:04d}_mask.png", mask_png.tobytes())
-            mask_rows.append(
-                (archive_name, f"masks/{idx:04d}_mask.png", touches_boundary)
-            )
+            mask_rows.append((archive_name, f"masks/{idx:04d}_mask.png", touches_boundary))
             area = area_px * (scale["factor"] ** 2)
             rows.append((item["name"], area))
             del img, overlay, encoded_bytes, mask, mask_png
             gc.collect()
             progress.progress(idx / total, text=f"Processing images... ({idx}/{total})")
 
-        csv_buf = tempfile.SpooledTemporaryFile(
-            mode="w+", max_size=1_000_000, newline=""
-        )
+        csv_buf = tempfile.SpooledTemporaryFile(mode="w+", max_size=1_000_000, newline="")
         writer = csv.writer(csv_buf)
         writer.writerow(["filename", f"Area ({unit}^2)"])
         writer.writerows(rows)
@@ -383,23 +358,14 @@ def build_results_zip(manifest, settings, scale, image_overrides=None):
 
         growth_csv = StringIO(newline="")
         writer = csv.writer(growth_csv)
-        writer.writerow(
-            [
-                "sample",
-                "timepoint",
-                "filename",
-                f"Area ({unit}^2)",
-                "growth_ratio",
-                "growth_percent",
-                "status",
-            ]
-        )
+        writer.writerow([
+            "sample", "timepoint", "filename", f"Area ({unit}^2)",
+            "growth_ratio", "growth_percent", "status",
+        ])
         writer.writerows(growth_ratio_rows(rows))
         zf.writestr("growth_ratios.csv", growth_csv.getvalue())
 
-        with tempfile.SpooledTemporaryFile(
-            mode="w+", max_size=1_000_000, newline=""
-        ) as mask_csv:
+        with tempfile.SpooledTemporaryFile(mode="w+", max_size=1_000_000, newline="") as mask_csv:
             writer = csv.writer(mask_csv)
             writer.writerow(["overlay_file", "mask_file", "touches_dish_boundary"])
             writer.writerows(mask_rows)
@@ -413,52 +379,90 @@ def build_results_zip(manifest, settings, scale, image_overrides=None):
     return zip_path, os.path.basename(zip_path)
 
 
-def edit_image_detection_settings(image_path, defaults, image_overrides):
-    saved = image_overrides.get(image_path)
-    values = {**defaults, **(saved or {})}
-    with st.expander("Settings for this image"):
-        enabled = st.checkbox(
-            "Use custom settings for this image",
-            value=saved is not None,
-            key=f"{image_path}:custom",
-        )
-        if not enabled:
-            image_overrides.pop(image_path, None)
-            return
+def batch_detection_settings(disabled=False):
+    st.sidebar.markdown("---")
 
-        custom = {
-            "circular_crop": st.checkbox(
-                "Restrict analysis to a circular dish region",
-                value=values["circular_crop"],
-                key=f"{image_path}:circle",
-            ),
-            "single": st.checkbox(
-                "Single colony", value=values["single"], key=f"{image_path}:single"
-            ),
-        }
-        controls = (
-            ("dish_x", "Dish center X (%)", 0, 100, 1),
-            ("dish_y", "Dish center Y (%)", 0, 100, 1),
-            ("dish_radius", "Dish diameter (% of shorter image side)", 5, 100, 1),
-            ("th_val", "Threshold", 0, 255, 1),
-            ("zoom", "Zoom factor", 1.0, 5.0, 0.1),
-            ("contrast", "Contrast", 1.0, 3.0, 0.1),
+    zoom = st.sidebar.slider("Zoom factor", 1.0, 5.0, 1.0, 0.1, disabled=disabled)
+    contrast = st.sidebar.slider("Contrast", 1.0, 3.0, 1.0, 0.1, disabled=disabled)
+    circular_crop_opt = st.sidebar.checkbox("Restrict analysis to a circular dish region", disabled=disabled)
+    dish_x = dish_y = 50
+    dish_radius = 100
+    if circular_crop_opt:
+        st.sidebar.caption("Default circle for images without custom settings.")
+        dish_x = st.sidebar.slider("Dish center X (%)", 0, 100, 50, disabled=disabled)
+        dish_y = st.sidebar.slider("Dish center Y (%)", 0, 100, 50, disabled=disabled)
+        dish_radius = st.sidebar.slider("Dish diameter (% of shorter image side)", 5, 100, 100, disabled=disabled)
+    single = st.sidebar.checkbox("Single colony", disabled=disabled)
+    th_val = st.sidebar.slider("Threshold", 0, 255, 127, disabled=disabled)
+
+    advanced = st.sidebar.checkbox("Advanced mode")
+    bg_sub = False
+    bg_ks = 0
+    invert = False
+    noise = 0
+    hole_fill = 0
+    norm = True
+
+    st.sidebar.markdown("---")
+    if advanced:
+        bg_sub = st.sidebar.checkbox("Subtract background [Experimental]")
+        if bg_sub and st.session_state.scale_set:
+            bg_ks = st.sidebar.slider("BG kernel size", 3, 101, 15, 2)
+        invert = st.sidebar.checkbox("Invert threshold")
+        noise = st.sidebar.slider("Noise removal", 0, 15, 0)
+        hole_fill = st.sidebar.slider("Hole fill", 0, 50, 0)
+        norm = st.sidebar.checkbox("Brightness normalization", value=True)
+
+    return {
+        "zoom": zoom,
+        "contrast": contrast,
+        "circular_crop": circular_crop_opt,
+        "dish_x": dish_x,
+        "dish_y": dish_y,
+        "dish_radius": dish_radius,
+        "bg_sub": bg_sub,
+        "bg_ks": bg_ks,
+        "th_val": th_val,
+        "invert": invert,
+        "noise": noise,
+        "hole_fill": hole_fill,
+        "single": single,
+        "norm": norm,
+    }
+
+
+def edit_image_detection_settings(image_path, defaults, image_overrides):
+    values = {**defaults, **image_overrides.get(image_path, {})}
+    custom = {
+        "circular_crop": st.checkbox(
+            "Restrict analysis to a circular dish region",
+            value=values["circular_crop"],
+            key=f"{image_path}:circle",
+        ),
+        "single": st.checkbox(
+            "Single colony", value=values["single"], key=f"{image_path}:single"
+        ),
+    }
+    controls = (
+        ("dish_x", "Dish center X (%)", 0, 100, 1),
+        ("dish_y", "Dish center Y (%)", 0, 100, 1),
+        ("dish_radius", "Dish diameter (% of shorter image side)", 5, 100, 1),
+        ("th_val", "Threshold", 0, 255, 1),
+        ("zoom", "Zoom factor", 1.0, 5.0, 0.1),
+        ("contrast", "Contrast", 1.0, 3.0, 0.1),
+    )
+    for name, label, minimum, maximum, step in controls:
+        custom[name] = st.slider(
+            label, minimum, maximum, values[name], step,
+            key=f"{image_path}:{name}",
+            disabled=name.startswith("dish_") and not custom["circular_crop"],
         )
-        for name, label, minimum, maximum, step in controls:
-            custom[name] = st.slider(
-                label,
-                minimum,
-                maximum,
-                values[name],
-                step,
-                key=f"{image_path}:{name}",
-                disabled=name.startswith("dish_") and not custom["circular_crop"],
-            )
-        image_overrides[image_path] = custom
+    image_overrides[image_path] = custom
 
 
 # --- Streamlit App ---
 def main():
+    st.set_page_config(layout="wide")
     ensure_session_defaults()
 
     full_logo = "LogoSpaceMicrobesLab_White.png"
@@ -468,9 +472,7 @@ def main():
     st.image("Orbis Logo.png", width=400)
 
     # Scale calibration
-    scale_img = st.sidebar.file_uploader(
-        "Upload ruler image (optional)", type=["png", "jpg", "jpeg"]
-    )
+    scale_img = st.sidebar.file_uploader("Upload ruler image (optional)", type=["png", "jpg", "jpeg"])
     if scale_img and not st.session_state.scale_set:
         st.sidebar.subheader("Scale Calibration")
         try:
@@ -498,66 +500,9 @@ def main():
 
     scale = st.session_state.scale
 
-    st.sidebar.markdown("---")
-
-    zoom = st.sidebar.slider("Zoom factor", 1.0, 5.0, 1.0, 0.1)
-    contrast = st.sidebar.slider("Contrast", 1.0, 3.0, 1.0, 0.1)
-    circular_crop_opt = st.sidebar.checkbox(
-        "Restrict analysis to a circular dish region"
-    )
-    dish_x = dish_y = 50
-    dish_radius = 100
-    if circular_crop_opt:
-        st.sidebar.caption("Circle settings apply to every image after center zoom.")
-        dish_x = st.sidebar.slider("Dish center X (%)", 0, 100, 50)
-        dish_y = st.sidebar.slider("Dish center Y (%)", 0, 100, 50)
-        dish_radius = st.sidebar.slider(
-            "Dish diameter (% of shorter image side)", 5, 100, 100
-        )
-    single = st.sidebar.checkbox("Single colony")
-    th_val = st.sidebar.slider("Threshold", 0, 255, 127)
-
-    advanced = st.sidebar.checkbox("Advanced mode")
-    bg_sub = False
-    bg_ks = 0
-    invert = False
-    noise = 0
-    hole_fill = 0
-    norm = True
-
-    st.sidebar.markdown("---")
-    if advanced:
-        bg_sub = st.sidebar.checkbox("Subtract background [Experimental]")
-        if bg_sub and st.session_state.scale_set:
-            bg_ks = st.sidebar.slider("BG kernel size", 3, 101, 15, 2)
-        invert = st.sidebar.checkbox("Invert threshold")
-        noise = st.sidebar.slider("Noise removal", 0, 15, 0)
-        hole_fill = st.sidebar.slider("Hole fill", 0, 50, 0)
-        norm = st.sidebar.checkbox("Brightness normalization", value=True)
-
-    general = {
-        "zoom": zoom,
-        "contrast": contrast,
-        "circular_crop": circular_crop_opt,
-        "dish_x": dish_x,
-        "dish_y": dish_y,
-        "dish_radius": dish_radius,
-        "bg_sub": bg_sub,
-        "bg_ks": bg_ks,
-        "th_val": th_val,
-        "invert": invert,
-        "noise": noise,
-        "hole_fill": hole_fill,
-        "single": single,
-        "norm": norm,
-    }
-
-    imgs = st.file_uploader(
-        "Upload images to analyze",
-        accept_multiple_files=True,
-        type=["png", "jpg", "jpeg"],
-    )
+    imgs = st.file_uploader("Upload images to analyze", accept_multiple_files=True, type=["png", "jpg", "jpeg"])
     if not imgs:
+        batch_detection_settings()
         clear_upload_state()
         return
 
@@ -566,6 +511,7 @@ def main():
         try:
             manifest = prepare_upload_manifest(imgs)
         except ValueError as exc:
+            batch_detection_settings()
             clear_upload_state()
             st.error(str(exc))
             return
@@ -577,6 +523,7 @@ def main():
 
     manifest = st.session_state.upload_manifest
     if not manifest:
+        batch_detection_settings()
         st.warning("No valid images are currently loaded.")
         return
 
@@ -593,13 +540,28 @@ def main():
         )
     preview_item = manifest[preview_index]
     preview_path = preview_item["path"]
+    use_custom = False
     if len(manifest) > 1:
-        edit_image_detection_settings(preview_path, general, image_overrides)
+        preview_panel, settings_panel = st.columns([3, 2], gap="large")
+        settings_panel.subheader("Settings for this image")
+        use_custom = settings_panel.checkbox(
+            "Use custom settings for this image",
+            value=preview_path in image_overrides,
+            key=f"{preview_path}:custom",
+            help="Use this panel for basic settings. Advanced settings in the left sidebar apply to the batch.",
+        )
+    else:
+        preview_panel = st.container()
+
+    general = batch_detection_settings(disabled=use_custom)
+    if use_custom:
+        with settings_panel:
+            edit_image_detection_settings(preview_path, general, image_overrides)
+    else:
+        image_overrides.pop(preview_path, None)
     preview_settings = {**general, **image_overrides.get(preview_path, {})}
 
-    current_sig = current_processing_signature(
-        manifest, general, scale, image_overrides
-    )
+    current_sig = current_processing_signature(manifest, general, scale, image_overrides)
     generated_zip = st.session_state.generated_zip
     if generated_zip and generated_zip["signature"] != current_sig:
         clear_generated_zip()
@@ -609,28 +571,22 @@ def main():
         preview_img = load_image_from_path(preview_item["path"], preview_item["name"])
         if preview_settings["norm"]:
             preview_img = apply_normalization(preview_img, preview_item["norm_alpha"])
-        preview_overlay, _, _, guide, touches_boundary = process_image(
-            preview_img, preview_settings
-        )
+        preview_overlay, _, _, guide, touches_boundary = process_image(preview_img, preview_settings)
         caption = "Green: colony outline"
         if guide is not None:
             center, radius = guide
             cv2.circle(preview_overlay, center, radius, (255, 180, 0), 2)
             caption += " | Orange: dish region"
-        st.image(scale_for_preview(preview_overlay), caption=caption)
+        preview_panel.image(scale_for_preview(preview_overlay), caption=caption)
         if touches_boundary:
-            st.warning(
-                "The selected colony touches the dish region boundary. Check whether the circle clips the colony."
-            )
+            preview_panel.warning("The selected colony touches the dish region boundary. Check whether the circle clips the colony.")
     except ValueError as exc:
-        st.error(str(exc))
+        preview_panel.error(str(exc))
         return
 
     if st.button("Process and Download Results"):
         try:
-            zip_path, download_name = build_results_zip(
-                manifest, general, scale, image_overrides
-            )
+            zip_path, download_name = build_results_zip(manifest, general, scale, image_overrides)
         except ValueError as exc:
             clear_generated_zip()
             st.error(str(exc))
@@ -641,39 +597,23 @@ def main():
             "download_name": download_name,
             "signature": current_sig,
         }
-        if (
-            previous_zip
-            and previous_zip["path"] != zip_path
-            and os.path.exists(previous_zip["path"])
-        ):
+        if previous_zip and previous_zip["path"] != zip_path and os.path.exists(previous_zip["path"]):
             os.remove(previous_zip["path"])
         generated_zip = st.session_state.generated_zip
 
-    if (
-        generated_zip
-        and generated_zip["signature"] == current_sig
-        and os.path.exists(generated_zip["path"])
-    ):
+    if generated_zip and generated_zip["signature"] == current_sig and os.path.exists(generated_zip["path"]):
         with zipfile.ZipFile(generated_zip["path"]) as results:
-            growth_rows = list(
-                csv.DictReader(
-                    results.read("growth_ratios.csv").decode("utf-8").splitlines()
-                )
-            )
+            growth_rows = list(csv.DictReader(results.read("growth_ratios.csv").decode("utf-8").splitlines()))
         if growth_rows:
             st.subheader("Growth ratios")
-            st.caption(
-                "Each area is divided by the area at timepoint 1 for the same sample."
-            )
+            st.caption("Each area is divided by the area at timepoint 1 for the same sample.")
             for row in growth_rows:
                 for field in ("growth_ratio", "growth_percent"):
                     if row[field]:
                         row[field] = f"{float(row[field]):.2f}"
             st.dataframe(growth_rows, hide_index=True)
         else:
-            st.caption(
-                "Name images like S1-1.jpg and S1-2.jpg to calculate growth ratios."
-            )
+            st.caption("Name images like S1-1.jpg and S1-2.jpg to calculate growth ratios.")
 
         with open(generated_zip["path"], "rb") as fh:
             st.download_button(
