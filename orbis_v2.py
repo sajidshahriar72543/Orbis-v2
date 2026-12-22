@@ -2,11 +2,13 @@ import csv
 import gc
 import hashlib
 import os
+import re
 import shutil
 import tempfile
 import uuid
 import zipfile
 from datetime import datetime
+from io import StringIO
 
 import cv2
 import numpy as np
@@ -129,7 +131,7 @@ def current_processing_signature(manifest, settings, scale, image_overrides=None
         (path, tuple(sorted(values.items())))
         for path, values in sorted((image_overrides or {}).items())
     )
-    return manifest_sig, settings_sig, scale_sig, overrides_sig
+    return manifest_sig, settings_sig, scale_sig, overrides_sig, "growth_ratios"
 
 
 def prepare_upload_manifest(files):
@@ -288,6 +290,38 @@ def process_image(img, settings):
     return overlay, area_px, mask, guide, touches_boundary
 
 
+def growth_ratio_rows(area_rows):
+    samples = {}
+    for filename, area in area_rows:
+        match = re.fullmatch(
+            r"s([0-9]+)-([0-9]+)", os.path.splitext(filename)[0], re.IGNORECASE
+        )
+        if match:
+            sample, timepoint = map(int, match.groups())
+            samples.setdefault(sample, []).append((timepoint, filename, area))
+
+    for sample, entries in sorted(samples.items()):
+        baseline = next(
+            (area for timepoint, _, area in entries if timepoint == 1), None
+        )
+        issue = ""
+        if len({timepoint for timepoint, _, _ in entries}) != len(entries):
+            issue = "Duplicate timepoint"
+        elif baseline is None:
+            issue = f"Missing S{sample}-1 baseline"
+        elif baseline <= 0:
+            issue = "Baseline area is zero"
+
+        for timepoint, filename, area in sorted(entries):
+            if issue:
+                yield f"S{sample}", timepoint, filename, area, "", "", issue
+            else:
+                ratio = area / baseline
+                yield f"S{sample}", timepoint, filename, area, ratio, (
+                    ratio - 1
+                ) * 100, ""
+
+
 def build_results_zip(manifest, settings, scale, image_overrides=None):
     image_overrides = image_overrides or {}
     ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -346,6 +380,22 @@ def build_results_zip(manifest, settings, scale, image_overrides=None):
         csv_buf.seek(0)
         zf.writestr(f"areas({unit}^2).csv", csv_buf.read())
         csv_buf.close()
+
+        growth_csv = StringIO(newline="")
+        writer = csv.writer(growth_csv)
+        writer.writerow(
+            [
+                "sample",
+                "timepoint",
+                "filename",
+                f"Area ({unit}^2)",
+                "growth_ratio",
+                "growth_percent",
+                "status",
+            ]
+        )
+        writer.writerows(growth_ratio_rows(rows))
+        zf.writestr("growth_ratios.csv", growth_csv.getvalue())
 
         with tempfile.SpooledTemporaryFile(
             mode="w+", max_size=1_000_000, newline=""
@@ -604,6 +654,27 @@ def main():
         and generated_zip["signature"] == current_sig
         and os.path.exists(generated_zip["path"])
     ):
+        with zipfile.ZipFile(generated_zip["path"]) as results:
+            growth_rows = list(
+                csv.DictReader(
+                    results.read("growth_ratios.csv").decode("utf-8").splitlines()
+                )
+            )
+        if growth_rows:
+            st.subheader("Growth ratios")
+            st.caption(
+                "Each area is divided by the area at timepoint 1 for the same sample."
+            )
+            for row in growth_rows:
+                for field in ("growth_ratio", "growth_percent"):
+                    if row[field]:
+                        row[field] = f"{float(row[field]):.2f}"
+            st.dataframe(growth_rows, hide_index=True)
+        else:
+            st.caption(
+                "Name images like S1-1.jpg and S1-2.jpg to calculate growth ratios."
+            )
+
         with open(generated_zip["path"], "rb") as fh:
             st.download_button(
                 "Download Results",
